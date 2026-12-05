@@ -121,6 +121,14 @@ TVS.leftovers = (function () {
     t.status = JSON.stringify(st);
     return t;
 }());
+// LG's updater got through at the last start, before the blocks were up
+TVS.leak = (function () {
+    var t = JSON.parse(JSON.stringify(TVS.blocked)), st = JSON.parse(t.status), ev = JSON.parse(t.events);
+    st.leak = { sec: 28, version: '43.21.94' };
+    ev.push({ t: st.now - 1500, kind: 'leak', detail: '28 43.21.94' });
+    t.status = JSON.stringify(st); t.events = JSON.stringify(ev);
+    return t;
+}());
 // Paused for a planned update
 TVS.paused = (function () {
     var t = JSON.parse(JSON.stringify(TVS.blocked)), st = JSON.parse(t.status);
@@ -139,7 +147,7 @@ window.FB_DEMO = function (args, cb) {
         else if (a === 'on' || a === 'off') { cb(true, tv[a] || '', ''); }
         else if (a.indexOf('update-check') === 0) {
             // ?upd=1: a newer release waiting
-            if (/[?&]upd=1/.test(window.location.search)) { setTimeout(function () { cb(true, '{"current":"1.2.0","latest":"1.3.0","newer":true,"ipkUrl":"x","sha256":"x","notes":"### Added\\n\\n- **Something new.**  It does a thing.","published":""}', ''); }, 150); }
+            if (/[?&]upd=1/.test(window.location.search)) { setTimeout(function () { cb(true, '{"current":"1.2.0","latest":"1.4.0","newer":true,"ipkUrl":"x","sha256":"x","notes":"### Added\\n\\n- **Something new.**  It does a thing.","published":""}', ''); }, 150); }
             else { cb(true, '{"current":"0.1.1","latest":"0.1.1","newer":false,"ipkUrl":"","sha256":"","notes":"","published":""}', ''); }
         }
         else if (a === 'test') { cb(true, tv.test || TVS.blocked.test, ''); }

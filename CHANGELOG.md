@@ -2,6 +2,13 @@
 
 All notable changes to WEBOS-FW-BLOCK.  Versions follow [semantic versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-05
+
+### Fixed
+
+- **The warning about LG's updater getting through no longer overflows the status panel.**  It's now one short red line, so the rows under it stay visible.  The notice on the TV and the Activity entry still have the full advice.
+- **The app no longer says the update settings stop the updater from asking LG.**  With Automatic software update off, a firmware the updater finds becomes a pop-up instead of a download, but the updater still checks once right after a restart.  The app now says so, and points to blocking LG's update servers on your router for that check.
+
 ## [1.3.0] - 2026-11-25
 
 ### Added

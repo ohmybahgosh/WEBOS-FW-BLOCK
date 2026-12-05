@@ -191,8 +191,7 @@
         else if (s.on) { row(T('Download watch'), s.guard && s.watching ? by(T('every 30 seconds'), T('FW Block')) : (s.guard ? T('not running') : T('off (turned off)')), s.guard && s.watching ? 'ok' : 'warn'); }
         // LG's updater got its answer at start, before any block was up
         if (s.leak) {
-            row(T('At this start'), T('LG\'s updater reached its server before the blocks ({sec} s in){ver}.  Nothing downloaded: don\'t accept its upgrade pop-up.  Block LG\'s update servers on your router too.',
-                { sec: s.leak.sec, ver: s.leak.version ? T(', offered {v}', { v: s.leak.version }) : '' }), 'bad');
+            row(T('At this start'), T('LG\'s updater got through at {sec} s{ver}', { sec: s.leak.sec, ver: s.leak.version ? T(', offered {v}', { v: s.leak.version }) : '' }), 'bad');
         }
         row(T('Found update'), s.pending ? T('one is waiting to install') : T('none'), s.pending ? 'bad' : 'ok');
         if (s.stats.cancelled) {
@@ -418,7 +417,7 @@
         }
         function dim(text) { return '<span class="dim">' + esc(text) + '</span>'; }
         var r = [
-            ['1', T('webOS\'s own update check'), T('A hidden setting, and the visible Automatic software update.  With them off, the updater doesn\'t even ask LG.  They hold from the moment the TV starts.'),
+            ['1', T('webOS\'s own update check'), T('A hidden setting, and the visible Automatic software update.  With them off, a firmware the updater finds becomes a pop-up, not a download.  It still checks once right after a restart.'),
                 ok(s.check === 'false' && s.auto !== 'on', by(T('off'), checkWho(s)))],
             ['2', T('Updates it already found'), T('Update details webOS saved are deleted, so a found update can\'t install.'),
                 s.pending ? '<span class="bad">' + esc(T('one is waiting')) + '</span>' : '<span class="ok">' + esc(T('none')) + '</span>'],
@@ -661,9 +660,9 @@
 
     function explainItems() {
         var E = [
-            [T('1.  webOS\'s own update check'), T('Off, so the updater doesn\'t ask LG at all'),
+            [T('1.  webOS\'s own update check'), T('Off, so a found update isn\'t downloaded on its own'),
                 [T('webOS has two settings that decide whether the TV looks for updates: a hidden one (softwareUpdateEnable) and the visible Automatic software update.  The automatic check reads both.  FW Block turns both off.'),
-                 T('They\'re saved settings, so they hold from the moment the TV starts, before anything else is in place.  This alone stops the updater from asking LG.'),
+                 T('With Automatic software update off, a firmware the updater finds becomes a pop-up instead of a download.  The updater still checks once in the first half minute after a real restart, before the Homebrew Channel starts FW Block.  To stop that check too, block LG\'s update servers on your router.'),
                  T('FW Block remembers what they were and puts them back when turned off, unless LG-USB-2-ETH0 or the Homebrew Channel still keeps them off.  Then it leaves them off, so the update check never comes back on behind another app\'s back.')]],
             [T('2.  Updates it already found'), T('Deleted, so they can\'t install'),
                 [T('If webOS found or downloaded an update before the block was on, the details it saved are deleted, so it can\'t install and a waiting prompt goes away.'),

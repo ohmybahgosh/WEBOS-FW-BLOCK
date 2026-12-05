@@ -2,6 +2,13 @@
 
 Los cambios de WEBOS-FW-BLOCK, en español.  Los títulos de sección quedan en inglés para que coincidan con el [CHANGELOG.md](../CHANGELOG.md) original, que tiene todas las versiones.
 
+## [1.3.1] - 2026-12-05
+
+### Fixed
+
+- **El aviso de que el actualizador de LG pasó ya no desborda el panel de estado.**  Ahora es una sola línea roja corta, así que las filas de abajo siguen visibles.  El aviso en la TV y la entrada en Actividad siguen teniendo el consejo completo.
+- **La app ya no dice que los ajustes de actualización impiden que el actualizador consulte a LG.**  Con la Actualización automática apagada, un firmware que encuentre el actualizador se queda en un aviso en vez de descargarse, pero el actualizador aun así busca una vez justo después de reiniciar.  La app ahora lo dice e indica bloquear los servidores de actualización de LG en el router para esa búsqueda.
+
 ## [1.3.0] - 2026-11-25
 
 ### Added
