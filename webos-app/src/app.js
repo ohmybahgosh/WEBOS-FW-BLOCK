@@ -165,8 +165,11 @@
 
         var rows = [];
         function row(k, v, cls) { rows.push('<tr><td>' + esc(k) + '</td><td class="' + (cls || '') + '">' + esc(v) + '</td></tr>'); }
-        row(T('Update check'), s.check === 'false' ? by(T('off'), checkWho(s)) : (s.check === 'true' ? T('on: webOS looks for updates') : T('can\'t tell')),
-            s.check === 'false' ? 'ok' : (s.check === 'true' ? 'bad' : 'warn'));
+        if (s.checkLocked && s.check !== 'false') { row(T('Update check'), T('can\'t be changed on this TV, not needed'), 'warn'); }
+        else {
+            row(T('Update check'), s.check === 'false' ? by(T('off'), checkWho(s)) : (s.check === 'true' ? T('on: webOS looks for updates') : T('can\'t tell')),
+                s.check === 'false' ? 'ok' : (s.check === 'true' ? 'bad' : 'warn'));
+        }
         if (s.auto) {
             row(T('Automatic update'), s.auto === 'off' ? by(T('off'), whoName(s.autoBy)) : T('on'), s.auto === 'off' ? 'ok' : 'bad');
         }
@@ -418,12 +421,12 @@
         function dim(text) { return '<span class="dim">' + esc(text) + '</span>'; }
         var r = [
             ['1', T('webOS\'s own update check'), T('A hidden setting, and the visible Automatic software update.  With them off, a firmware the updater finds becomes a pop-up, not a download.  It still checks once right after a restart.'),
-                ok(s.check === 'false' && s.auto !== 'on', by(T('off'), checkWho(s)))],
+                ok((s.check === 'false' || s.checkLocked) && s.auto !== 'on', by(T('off'), checkWho(s)))],
             ['2', T('Updates it already found'), T('Update details webOS saved are deleted, so a found update can\'t install.'),
                 s.pending ? '<span class="bad">' + esc(T('one is waiting')) + '</span>' : '<span class="ok">' + esc(T('none')) + '</span>'],
-            ['3', T('LG\'s update servers'), T('snu, su, su-ssl, su-dev, snu-dev, nsu and ngfts.lge.com go nowhere in /etc/hosts.'),
+            ['3', T('LG\'s update servers'), T('snu, su, su-ssl, su-dev, snu-dev and nsu.lge.com go nowhere in /etc/hosts.'),
                 ok(servers(s) === s.hostsTotal, by(T('{n} of {total}', { n: servers(s), total: s.hostsTotal }), hostsWho(s)))],
-            ['4', T('The address with no name'), T('156.147.69.32, which the updater uses with its "network" server, is dropped by a firewall rule.'),
+            ['4', T('The address with no name'), T('156.147.69.32, which the updater uses with its "network" server, is dropped by a firewall rule (or a blackhole route, on a kernel with no iptables).'),
                 s.firewall ? ok(!!s.firewallBy, by(T('blocked'), whoName(s.firewallBy))) : dim(T('no firewall on this TV'))],
             ['5', T('LG Remote Support'), T('In a support session, LG can hand the updater a download directly.  Its servers and addresses are blocked.'),
                 s.remote.blocked ? ok(true, by(T('blocked'), whoName(s.remote.by))) : (s.on && !s.remote.on ? dim(T('turned off')) : ok(false))],
@@ -667,12 +670,13 @@
             [T('2.  Updates it already found'), T('Deleted, so they can\'t install'),
                 [T('If webOS found or downloaded an update before the block was on, the details it saved are deleted, so it can\'t install and a waiting prompt goes away.'),
                  T('This is checked again every 10 minutes and at every start.')]],
-            [T('3.  LG\'s update servers'), T('All seven sent nowhere'),
-                [T('snu, su, su-ssl, su-dev, snu-dev, nsu and ngfts.lge.com are sent nowhere in /etc/hosts.  The Homebrew Channel\'s Block system updates covers four of them; FW Block adds the rest.'),
+            [T('3.  LG\'s update servers'), T('All six sent nowhere'),
+                [T('snu, su, su-ssl, su-dev, snu-dev and nsu.lge.com are sent nowhere in /etc/hosts.  The Homebrew Channel\'s Block system updates covers four of them; FW Block adds the rest.  ngfts.lge.com is left alone: no updater uses it, and the LG Content Store downloads apps from it.'),
                  T('Only lines nothing else has are added, marked as FW Block\'s, so turning it off takes out exactly those and leaves every other line as it was.')]],
             [T('4.  The address with no name'), T('Dropped by a firewall rule'),
                 [T('LG can switch the updater to a server it reaches straight by its address (156.147.69.32), which no hosts file can block.'),
-                 T('A firewall rule in a chain of FW Block\'s own (FWBLOCK) drops it.  The rule also counts every try, which is how What it caught knows the updater tried.')]],
+                 T('A firewall rule in a chain of FW Block\'s own (FWBLOCK) drops it.  The rule also counts every try, which is how What it caught knows the updater tried.'),
+                 T('Some TVs (2022 models such as the B2) have a kernel with no iptables.  There FW Block adds a blackhole route for each address instead, which drops it just the same, but doesn\'t count the tries.')]],
             [T('5.  LG Remote Support'), T('Its servers blocked, with a switch'),
                 [T('During an LG Remote Support session, LG\'s staff can hand the updater a download address directly, skipping the update check.'),
                  T('FW Block blocks Remote Support\'s servers and the two addresses it uses without a name.  While it\'s on, LG support can\'t connect: turn it off first if they ever need to.')]],

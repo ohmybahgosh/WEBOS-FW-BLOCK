@@ -8,20 +8,26 @@
 # that it stays closed, and puts back anything that opened it again:
 #
 #   1. webOS's own update check (the hidden support/softwareUpdateEnable
-#      setting) is turned off, so the updater doesn't even ask.  It's a
-#      saved setting, so it already holds at the next start, before any
-#      other part is in place.  The visible "Automatic software update"
-#      (support/automaticUpdate), which the automatic check also reads, is
-#      turned off too.
+#      setting) and the visible "Automatic software update"
+#      (support/automaticUpdate) are turned off.  With the second off, a
+#      firmware the updater finds is a pop-up, not a download.  Neither
+#      stops the updater's one check right after a restart: on a C2 the
+#      updater reads the first as a yes-or-no value, webOS stores it as the
+#      text "false", and the updater takes any text as on.  Some builds
+#      don't let it be changed at all ("No matched extended item"); then
+#      it's left as it is.
 #   2. Update details webOS already found or downloaded are deleted, so a
 #      found update can't be installed.
-#   3. The update servers (snu, su, su-ssl, su-dev, snu-dev, nsu and ngfts
-#      .lge.com) go nowhere in /etc/hosts.  Only the ones nothing else
+#   3. The update servers (snu, su, su-ssl, su-dev, snu-dev and nsu
+#      .lge.com) go nowhere in /etc/hosts.  ngfts.lge.com isn't: no updater
+#      uses it, and it's the LG Content Store's download server (FW Block
+#      1.3.1 and older blocked it, and take their own line for it out).  Only the ones nothing else
 #      blocks yet are added, so the Homebrew Channel's own block and others
 #      are left alone.
 #   4. The address the updater uses with its "networkupdate" server type
 #      (156.147.69.32, no name to block) is dropped by a firewall rule, in a
-#      chain of its own (FWBLOCK).
+#      chain of its own (FWBLOCK).  On a kernel with no iptables (some 2022
+#      models), a blackhole route does the same.
 #   5. LG Remote Support (remotediag) can hand the updater a download address
 #      directly, skipping the check.  Its servers (rone-*.lge.com) and
 #      addresses (165.244.62.249, 165.244.99.174) are blocked too, unless
@@ -76,7 +82,7 @@
 #
 # Paths can be moved under FB_ROOT for the tests.
 
-VERSION="1.3.1"
+VERSION="1.4.0"
 R="${FB_ROOT:-}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 SELF="$HERE/fw-block.sh"
@@ -91,6 +97,10 @@ CONF="$DATA/settings"
 # "off" can put them back
 ORIG="$DATA/switch.orig"
 AUTO_ORIG="$DATA/auto.orig"
+# This TV's webOS doesn't let softwareUpdateEnable be changed
+SWLOCK="$DATA/switch.locked"
+# The blackhole routes FW Block added, on a kernel with no iptables
+ROUTES="$DATA/routes"
 # Counts kept across restarts: tries=, last=, found=, fixed=, fixedWhat=,
 # server=, remote=, cancelled=
 STATS="$DATA/stats"
@@ -129,6 +139,7 @@ IN_PROGRESS="$CMN/.UpdateIsInprogress"
 OS_INFO="$R/var/run/nyx/os_info.json"
 LUNA="${FB_LUNA:-luna-send}"
 IPT="${FB_IPTABLES:-iptables}"
+IPR="${FB_IP:-ip}"
 # Seconds before the first full check after a start, between full checks,
 # and between the quick looks for a download that started
 FIRST="${FB_FIRST:-60}"
@@ -156,7 +167,9 @@ ETH0_PHONE_MARK="$R/tmp/lg-usb-2-eth0/lg-usb-2-eth0.phone"
 TAG="# webos-fw-block"
 RTAG="# webos-fw-block remote-support"
 CHAIN=FWBLOCK
-UPD_HOSTS="snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com snu-dev.lge.com nsu.lge.com ngfts.lge.com"
+UPD_HOSTS="snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com snu-dev.lge.com nsu.lge.com"
+# Blocked by FW Block 1.3.1 and older; its own lines for it are taken out
+OLD_HOSTS="ngfts.lge.com"
 UPD_IP=156.147.69.32
 # LG Remote Support (remotediag): its servers, and the addresses it reaches
 # without a name
@@ -377,12 +390,17 @@ sup_get() {
         sed -nE "s/.*\"$1\":[[:space:]]*\"?(true|false|on|off)\"?.*/\\1/p" | awk 'NR == 1'
 }
 sup_set() {
-    case "$(luna -n 1 luna://com.webos.settingsservice/setSystemSettings \
-        "{\"category\":\"support\",\"settings\":{\"$1\":\"$2\"}}" 2>/dev/null)" in
+    _sr=$(luna -n 1 luna://com.webos.settingsservice/setSystemSettings \
+        "{\"category\":\"support\",\"settings\":{\"$1\":\"$2\"}}" 2>/dev/null)
+    case "$_sr" in
         *'"returnValue":true'*|*'"returnValue": true'*) return 0 ;;
+        # This build has no writable softwareUpdateEnable: remembered, so
+        # it isn't tried (and reported) again every 10 minutes
+        *'No matched extended item'*) [ "$1" = softwareUpdateEnable ] && mkdir -p "$DATA" && : > "$SWLOCK" ;;
     esac
     return 1
 }
+switch_locked() { [ -f "$SWLOCK" ]; }
 switch_get() { sup_get softwareUpdateEnable; }
 auto_get() { sup_get automaticUpdate; }
 
@@ -482,6 +500,16 @@ hosts_add() {
     } >> "$HOSTS"
     say "Blocked $3 in /etc/hosts: $_miss"
 }
+# Our own lines for servers FW Block no longer blocks (ngfts.lge.com, the
+# Content Store's downloads): taken out, whoever else blocks them is left be
+hosts_old_remove() {
+    for _oh in $OLD_HOSTS; do
+        _op=$(printf '%s' "$_oh" | sed 's/\./\\./g')
+        grep -q "[[:space:]]$_op $TAG\$" "$HOSTS" 2>/dev/null || continue
+        if hosts_remove "[[:space:]]$_op $TAG\$"; then say "Stopped blocking $_oh: it's the LG Content Store's download server, not an update server."; fi
+    done
+    return 0
+}
 # hosts_remove TAG: take out the lines with TAG.  Written in place: /etc/hosts
 # may be a bind mount that can't be replaced.
 #
@@ -507,7 +535,33 @@ hosts_remove() {
 
 # ------------------------------------------------------------- firewall
 
-have_ipt() { command -v "$IPT" >/dev/null 2>&1; }
+# iptables is there and the kernel has its filter table.  Some webOS kernels
+# (2022 models such as the B2, "papikonda") are built with no netfilter:
+# the iptables program is there, but every call fails with "can't
+# initialize iptables table".  Worked out once per run.  A held xtables
+# lock doesn't count as no iptables.
+_NF=''
+have_ipt() {
+    [ -z "$_NF" ] && [ -f "$RUN/netfilter" ] && _NF=$(cat "$RUN/netfilter" 2>/dev/null)
+    if [ -z "$_NF" ]; then
+        _NF=no
+        if command -v "$IPT" >/dev/null 2>&1; then
+            case "$("$IPT" -w 5 -S 2>&1)" in
+                *"can't initialize"*|*"Table does not exist"*|*"ip_tables"*"not found"*) ;;
+                *) _NF=yes ;;
+            esac
+        fi
+        # Kept until the next start, when it's worked out again
+        [ -d "$RUN" ] && [ ! -L "$RUN" ] && echo "$_NF" > "$RUN/netfilter" 2>/dev/null
+    fi
+    [ "$_NF" = yes ]
+}
+# No iptables, but blackhole routes: the kernel drops what goes to the
+# address, which is what the firewall rule does
+have_rt() { ! have_ipt && command -v "$IPR" >/dev/null 2>&1; }
+# Addresses with no name can be blocked, one way or the other
+have_fw() { have_ipt || have_rt; }
+fw_mode() { if have_ipt; then echo iptables; elif have_rt; then echo route; else echo none; fi; }
 # iptables, waiting up to 5 seconds for the xtables lock.  Without -w, a
 # check that runs while anything else uses iptables (the app's own status
 # next to the background watch counting packets) fails at once, and a rule
@@ -524,19 +578,42 @@ fw_rules() { have_ipt && ipt -S 2>/dev/null; }
 # be read is never taken as missing
 fw_readable() { ! have_ipt || ipt -S >/dev/null 2>&1; }
 fw_jump() { ipt -C OUTPUT -j "$CHAIN" 2>/dev/null; }
-# fw_has IP: our chain drops IP, and OUTPUT goes through our chain
-fw_has() { have_ipt && ipt -C "$CHAIN" -d "$1" -j DROP 2>/dev/null && fw_jump; }
+# rt_has IP: a blackhole route sends IP nowhere, whoever added it
+rt_has() { "$IPR" route show 2>/dev/null | grep -qE "^blackhole $1(/32)?( |\$)"; }
+rt_ours() { grep -qx "$1" "$ROUTES" 2>/dev/null; }
+# fw_has IP: our chain drops IP, and OUTPUT goes through our chain (or,
+# with no iptables, our blackhole route sends it nowhere)
+fw_has() {
+    if have_ipt; then ipt -C "$CHAIN" -d "$1" -j DROP 2>/dev/null && fw_jump
+    elif have_rt; then rt_ours "$1" && rt_has "$1"
+    else return 1
+    fi
+}
 fw_ours() { fw_has "$UPD_IP"; }
 # Who drops the update address: fw-block, eth0, other, or nothing
 fw_by() {
     if fw_ours; then echo fw-block; return 0; fi
+    if have_rt; then rt_has "$UPD_IP" && echo other; return 0; fi
     # Not our own chain's rule when nothing jumps to it
     _r=$(fw_rules | grep -v -- "^-A $CHAIN " | grep -E -- "-d $UPD_IP(/32)? .*-j DROP")
     [ -n "$_r" ] || return 0
     case "$_r" in *"-A OUTPUT "*) if eth0_blocking; then echo eth0; else echo other; fi ;; *) echo other ;; esac
 }
-# fw_add IP...: drop each IP in our chain, and send OUTPUT through it
+# fw_add IP...: drop each IP in our chain, and send OUTPUT through it.  With
+# no iptables, a blackhole route for each, remembered as ours only when it
+# wasn't there already.
 fw_add() {
+    if have_rt; then
+        mkdir -p "$DATA"
+        for _ip in "$@"; do
+            rt_has "$_ip" && continue
+            "$IPR" route replace blackhole "$_ip" 2>/dev/null && { rt_ours "$_ip" || echo "$_ip" >> "$ROUTES"; }
+        done
+        _bad=''
+        for _ip in "$@"; do rt_has "$_ip" || _bad="$_bad $_ip"; done
+        if [ -n "$_bad" ]; then say "Could not block${_bad}."; return 1; fi
+        return 0
+    fi
     have_ipt || return 0
     ipt -N "$CHAIN" 2>/dev/null
     for _ip in "$@"; do
@@ -548,13 +625,26 @@ fw_add() {
     if [ -n "$_bad" ]; then say "Could not block${_bad}."; return 1; fi
     return 0
 }
+# rt_del IP...: take out our own blackhole routes for them, and only those
+rt_del() {
+    [ -f "$ROUTES" ] || return 0
+    for _ip in "$@"; do
+        rt_ours "$_ip" || continue
+        while rt_has "$_ip"; do "$IPR" route del blackhole "$_ip" 2>/dev/null || break; done
+        grep -vx "$_ip" "$ROUTES" > "$ROUTES.n" 2>/dev/null; mv "$ROUTES.n" "$ROUTES"
+    done
+    [ -s "$ROUTES" ] || rm -f "$ROUTES"
+}
 fw_del() {
+    rt_del "$@"
     have_ipt || return 0
     for _ip in "$@"; do
         while ipt -C "$CHAIN" -d "$_ip" -j DROP 2>/dev/null; do ipt -D "$CHAIN" -d "$_ip" -j DROP 2>/dev/null || break; done
     done
 }
 fw_remove() {
+    # shellcheck disable=SC2046 # one argument per address
+    [ -f "$ROUTES" ] && rt_del $(cat "$ROUTES")
     have_ipt || return 0
     _i=0
     while [ $_i -lt 10 ] && fw_jump; do ipt -D OUTPUT -j "$CHAIN" 2>/dev/null; _i=$((_i + 1)); done
@@ -563,21 +653,23 @@ fw_remove() {
     return 0
 }
 # fw_hits IP...: packets our chain has stopped for them since the TV started
+# (a blackhole route doesn't count them)
 fw_hits() {
-    have_ipt || return 0
+    have_ipt || { echo 0; return 0; }
     ipt -L "$CHAIN" -n -v -x 2>/dev/null | awk -v ips=" $* " '
         $3 == "DROP" { d = $9; sub(/\/32$/, "", d); if (index(ips, " " d " ")) n += $1 }
         END { print n + 0 }'
 }
 # The Remote Support addresses not dropped by our chain
 # ip_dropped IP: our chain drops it, or a plain OUTPUT rule does (as
-# LG-USB-2-ETH0 adds them)
+# LG-USB-2-ETH0 adds them), or a blackhole route does
 ip_dropped() {
+    have_rt && { rt_has "$1"; return; }
     fw_has "$1" && return 0
     fw_rules | grep -qE -- "^-A OUTPUT -d $1(/32)? .*-j DROP"
 }
 rs_ips_open() {
-    have_ipt || return 0
+    have_fw || return 0
     _ro=''
     for _ip in $RS_IPS; do ip_dropped "$_ip" || _ro="$_ro $_ip"; done
     echo "${_ro# }"
@@ -749,13 +841,13 @@ phone_unblock() {
 # Changes nothing.
 gaps() {
     _g=''
-    if ! eth0_blocking; then
+    if ! eth0_blocking && ! switch_locked; then
         [ "$(switch_get)" = false ] || _g="$_g check"
     fi
     if ! eth0_auto; then [ "$(auto_get)" = on ] && _g="$_g auto"; fi
     if ! eth0_blocking; then
         [ -z "$(hosts_missing)" ] || _g="$_g hosts"
-        have_ipt && fw_readable && [ -z "$(fw_by)" ] && _g="$_g firewall"
+        have_fw && fw_readable && [ -z "$(fw_by)" ] && _g="$_g firewall"
     fi
     if remote_on && ! eth0_rs && { [ -n "$(hosts_missing "$RS_HOSTS")" ] || { fw_readable && [ -n "$(rs_ips_open)" ]; }; }; then _g="$_g remote"; fi
     phone_on && ! eth0_phone && phone_open && _g="$_g phone"
@@ -774,22 +866,25 @@ block() {
     # LG-USB-2-ETH0 keeps it off, so the real original is known if that
     # block is turned off first
     save_orig "$ORIG" "$_s" "$ETH0_UPD_MARK" "true false"
-    if ! eth0_blocking; then
+    if ! eth0_blocking && ! switch_locked; then
         if [ "$_s" != false ]; then
-            if sup_set softwareUpdateEnable false; then say "Turned webOS's update check off."; else say "Could not turn webOS's update check off."; fi
+            if sup_set softwareUpdateEnable false; then say "Turned webOS's update check off."
+            elif switch_locked; then say "Left webOS's update check as it is: this TV's webOS doesn't let it be changed.  The rest of the block doesn't depend on it."
+            else say "Could not turn webOS's update check off."; fi
         fi
     fi
     if eth0_auto; then save_orig "$AUTO_ORIG" "$(auto_get)" "$ETH0_AUTO_MARK" "on off"; else auto_off; fi
     if ! eth0_blocking; then
         if pending; then pending_clear; say "Deleted an update webOS had already found."; fi
+        hosts_old_remove
         hosts_add "$UPD_HOSTS" "$TAG" "update servers"
-        if have_ipt && ! fw_ours; then
+        if have_fw && ! fw_ours; then
             fw_add "$UPD_IP" && say "Blocked $UPD_IP, the address the updater uses without a name."
         fi
     fi
     if remote_on && ! eth0_rs; then
         hosts_add "$RS_HOSTS" "$RTAG" "LG Remote Support servers"
-        if have_ipt && [ -n "$(rs_ips_open)" ]; then
+        if have_fw && [ -n "$(rs_ips_open)" ]; then
             # shellcheck disable=SC2086 # one argument per address
             fw_add $RS_IPS && say "Blocked LG Remote Support's addresses: $RS_IPS"
         fi
@@ -809,6 +904,8 @@ unblock() {
     _uf=0
     if [ -f "$ORIG" ]; then
         _uo=$(cat "$ORIG" 2>/dev/null)
+        # Never changed: this TV's webOS doesn't let it be
+        switch_locked && _uo=''
         if [ "$_uo" = true ]; then
             if eth0_blocking; then
                 say "Left webOS's update check off: LG-USB-2-ETH0 still blocks updates."
@@ -934,6 +1031,7 @@ tick() {
     # Paused for a planned update: nothing is put back until it's over
     if paused; then pause_due; return 0; fi
     leak_note
+    hosts_old_remove
     # After an app update, the copy the hook falls back on gets the new script
     _ac="$APP_DIR/assets/fw-block.sh"
     if [ -f "$_ac" ] && [ -f "$DATA/fw-block.sh" ] && ! [ "$_ac" -ef "$DATA/fw-block.sh" ] && ! cmp -s "$_ac" "$DATA/fw-block.sh"; then
@@ -1129,12 +1227,12 @@ webos() { sed -n 's/.*"webos_release"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
 level() {
     _sw=$1 _miss=$2 _fw=$3 _pend=$4
     _ok=0 _of=2
-    [ "$_sw" = false ] && _ok=$((_ok + 1))
+    { [ "$_sw" = false ] || switch_locked; } && _ok=$((_ok + 1))
     [ -z "$_miss" ] && _ok=$((_ok + 1))
-    if have_ipt; then _of=3; [ -n "$_fw" ] && _ok=$((_ok + 1)); fi
+    if have_fw; then _of=3; [ -n "$_fw" ] && _ok=$((_ok + 1)); fi
     if [ "$_ok" = "$_of" ] && [ -z "$_pend" ]; then echo full
     # Nothing at all: not even one server blocked by something else
-    elif [ "$_ok" = 0 ] && [ "$(echo "$_miss" | wc -w)" -ge 7 ]; then echo none
+    elif [ "$_ok" = 0 ] && [ "$(echo "$_miss" | wc -w)" -ge "$(echo "$UPD_HOSTS" | wc -w)" ]; then echo none
     else echo partial
     fi
 }
@@ -1157,12 +1255,12 @@ status_json() {
         "$(jb "$(watch_pid)")" "$(js "$_own")"
     printf '"level":%s,"gaps":%s,' "$(js "$(level "$_sw" "$_miss" "$_fw" "$_pend")")" "$(ja "$(gaps)")"
     printf '"checkBy":%s,"hbcKeepsCheck":%s,' "$(js "$(check_keeper)")" "$(jb "$(hbc_keeps_check && echo 1)")"
-    printf '"check":%s,"auto":%s,"hostsBlocked":%s,"hostsMissing":%s,"hostsOurs":%s,"hostsTotal":7,' \
-        "$(js "$_sw")" "$(js "$(auto_get)")" "$(ja "$_bl")" "$(ja "$_miss")" "$(jn "$(hosts_ours)")"
+    printf '"check":%s,"auto":%s,"hostsBlocked":%s,"hostsMissing":%s,"hostsOurs":%s,"hostsTotal":%s,' \
+        "$(js "$_sw")" "$(js "$(auto_get)")" "$(ja "$_bl")" "$(ja "$_miss")" "$(jn "$(hosts_ours)")" "$(echo "$UPD_HOSTS" | wc -w | tr -d ' ')"
     _fwr=true; fw_readable || _fwr=false
-    printf '"fwRead":%s,' "$_fwr"
+    printf '"fwRead":%s,"fwMode":%s,"checkLocked":%s,' "$_fwr" "$(js "$(fw_mode)")" "$(jb "$(switch_locked && echo 1)")"
     printf '"firewall":%s,"firewallBy":%s,"ip":%s,"pending":%s,"serverSwitch":%s,"lgFlags":%s,' \
-        "$(jb "$(have_ipt && echo 1)")" "$(js "$_fw")" "$(js "$UPD_IP")" "$(jb "$_pend")" "$(js "$(server_switch)")" "$(ja "$(lg_flags)")"
+        "$(jb "$(have_fw && echo 1)")" "$(js "$_fw")" "$(js "$UPD_IP")" "$(jb "$_pend")" "$(js "$(server_switch)")" "$(ja "$(lg_flags)")"
     # Who keeps them: LG-USB-2-ETH0 or FW Block
     _aby=''; if eth0_auto; then _aby=eth0; elif setting_on; then _aby=fw-block; fi
     _rby=''; if eth0_rs; then _rby=eth0; elif setting_on && remote_on; then _rby=fw-block; fi
@@ -1214,18 +1312,21 @@ status_text() {
     elif setting_on; then say "Blocked by: FW Block, now and at every start"
     else say "FW Block: off"
     fi
-    say "  update check:   ${_sw:-unknown}$([ "$_sw" = false ] && echo ' (off, good)')"
+    if switch_locked && [ "$_sw" != false ]; then say "  update check:   ${_sw:-unknown} (this TV's webOS doesn't let it be changed; the block doesn't depend on it)"
+    else say "  update check:   ${_sw:-unknown}$([ "$_sw" = false ] && echo ' (off, good)')"
+    fi
     _au=$(auto_get)
     say "  automatic update: ${_au:-unknown}$([ "$_au" = off ] && echo ' (good)')$(eth0_auto && echo ', kept by LG-USB-2-ETH0')"
-    say "  update servers: $((7 - $(echo "$_miss" | wc -w))) of 7 blocked${_miss:+, open: $_miss}"
-    if ! have_ipt; then say "  update address: no firewall on this TV"
-    elif [ -n "$_fw" ]; then say "  update address: blocked ($_fw)"
+    _nh=$(echo "$UPD_HOSTS" | wc -w)
+    say "  update servers: $((_nh - $(echo "$_miss" | wc -w))) of $_nh blocked${_miss:+, open: $_miss}"
+    if ! have_fw; then say "  update address: no firewall on this TV"
+    elif [ -n "$_fw" ]; then say "  update address: blocked ($_fw$(have_rt && echo ', blackhole route: this kernel has no iptables'))"
     else say "  update address: open"
     fi
     if remote_on || eth0_rs; then
         _rm=$(hosts_missing "$RS_HOSTS"); _ro=$(rs_ips_open)
         if [ -z "$_rm" ] && [ -z "$_ro" ]; then say "  LG Remote Support: blocked$(eth0_rs && echo ' by LG-USB-2-ETH0')"
-        elif [ "$(echo "$_rm" | wc -w)" = 9 ] && { ! have_ipt || [ "$(echo "$_ro" | wc -w)" = 2 ]; }; then say "  LG Remote Support: open"
+        elif [ "$(echo "$_rm" | wc -w)" = 9 ] && { ! have_fw || [ "$(echo "$_ro" | wc -w)" = 2 ]; }; then say "  LG Remote Support: open"
         else say "  LG Remote Support: partly open${_rm:+ ($_rm)}${_ro:+ ($_ro)}"
         fi
     else
@@ -1269,7 +1370,7 @@ report() {
     status_text | sed 1d
     say "setting: $(setting_on && echo on || echo off), remote support block: $(remote_on && echo on || echo off), hook: $([ -f "$HOOK" ] && echo yes || echo no), check running: $(watch_pid >/dev/null && echo yes || echo no)"
     say "others: $(others)"
-    say "iptables: $(have_ipt && echo yes || echo no)"
+    say "iptables: $(have_ipt && echo yes || echo no), address blocks: $(fw_mode)"
     say "block test (from the settings):"
     cmd_test offline | sed 1d
     say "last events:"
@@ -1658,7 +1759,7 @@ cmd_test() {
     _net=$(printf '%s\n' "$_conn" | sed -n 's/^control //p')
     _ip=$(printf '%s\n' "$_conn" | sed -n "s/^$UPD_IP:8080 //p")
     if [ -z "$_conn" ]; then
-        if have_ipt && [ -n "$(fw_by)" ]; then t_add address ok rule; elif have_ipt; then t_add address open; else t_add address unknown; fi
+        if have_fw && [ -n "$(fw_by)" ]; then t_add address ok rule; elif have_fw; then t_add address open; else t_add address unknown; fi
     elif [ "$_net" != open ]; then t_add address unknown no-network
     elif [ "$_ip" = open ]; then t_add address open
     else t_add address ok

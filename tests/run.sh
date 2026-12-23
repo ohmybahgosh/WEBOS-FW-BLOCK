@@ -23,7 +23,7 @@ HBC_LINES='# This file is dynamically regenerated on boot by webosbrew startup s
 setup() {
     T=$(mktemp -d "${TMPDIR:-/tmp}/fbtest.XXXXXX")
     export FB_ROOT="$T/root" FB_NOMOUNT=1 FB_FIRST=3600 FB_EVERY=3600 FB_QUICK=30
-    export FB_LUNA="$HERE/fakebin/luna-send" FB_IPTABLES="$HERE/fakebin/iptables"
+    export FB_LUNA="$HERE/fakebin/luna-send" FB_IPTABLES="$HERE/fakebin/iptables" FB_IP="$HERE/fakebin/ip"
     mkdir -p "$FB_ROOT/etc" "$FB_ROOT/var/luna/preferences" "$FB_ROOT/var/lib/webosbrew/init.d" \
         "$FB_ROOT/mnt/lg/cmn_data/swupdate" "$FB_ROOT/mnt/lg/cmn_data/update" "$FB_ROOT/tmp" "$FB_ROOT/var/run/nyx"
     printf '%s\n' "$HOSTS_STOCK" > "$FB_ROOT/etc/hosts"
@@ -119,7 +119,7 @@ test_fresh() {
     check "level none" is "$(field level)" '"none"'
     check "owner none" is "$(field owner)" '"none"'
     check "every gap but download" is "$(field gaps)" '["check", "auto", "hosts", "firewall", "remote", "phone"]'
-    check "7 missing" is "$(field hostsMissing | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" 7
+    check "6 missing" is "$(field hostsMissing | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" 6
     check "firmware read" is "$(field firmware)" '"43.21.77"'
     run status
     check "says not blocked" has "NOT blocked"
@@ -131,7 +131,8 @@ test_on() {
     check "switch off" is "$(switch)" false
     check "old value kept" is "$(cat "$FB_ROOT/var/lib/webosbrew/webos-fw-block/switch.orig")" true
     check "nsu blocked" in_hosts "0.0.0.0	nsu.lge.com # webos-fw-block"
-    check "v6 too" in_hosts "::	ngfts.lge.com # webos-fw-block"
+    check "v6 too" in_hosts "::	nsu.lge.com # webos-fw-block"
+    check "not the Content Store's server" eval "! grep -q ngfts '$FB_ROOT/etc/hosts'"
     check "chain" has_rule "-A FWBLOCK -d 156.147.69.32 -j DROP"
     check "jump" has_rule "-A OUTPUT -j FWBLOCK"
     check "hook" test -x "$FB_ROOT/var/lib/webosbrew/init.d/50-webos-fw-block"
@@ -155,7 +156,7 @@ test_with_hbc_block() {
     : > "$FB_ROOT/var/luna/preferences/webosbrew_block_updates"
     printf '%s\n' "$HBC_LINES" >> "$FB_ROOT/etc/hosts"
     run on
-    check "adds only the three it misses" is "$(grep -c '^0.0.0.0.*webos-fw-block$' "$FB_ROOT/etc/hosts")" 3
+    check "adds only the two it misses" is "$(grep -c '^0.0.0.0.*webos-fw-block$' "$FB_ROOT/etc/hosts")" 2
     check "not snu" eval "! grep -q '0.0.0.0	snu.lge.com' '$FB_ROOT/etc/hosts'"
     json
     check "hbc seen" is "$(field hbcBlock)" true
@@ -307,7 +308,7 @@ test_luna_down() {
 }
 
 test_no_iptables() {
-    export FB_IPTABLES=/nonexistent/iptables
+    export FB_IPTABLES=/nonexistent/iptables FB_IP=/nonexistent/ip
     run on
     check "exit 0" is "$RC" 0
     json
@@ -1077,7 +1078,7 @@ test_block_test() {
     probe 'github.com:443=open'
     check "valid JSON" valid_json
     check "check open" is "$(tstate check)" open
-    check "servers open" is "$(tstate servers)" "open snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com snu-dev.lge.com nsu.lge.com ngfts.lge.com"
+    check "servers open" is "$(tstate servers)" "open snu.lge.com su.lge.com su-ssl.lge.com su-dev.lge.com snu-dev.lge.com nsu.lge.com"
     run on
     probe 'github.com:443=open'
     check "check ok" is "$(tstate check)" ok
@@ -1318,6 +1319,65 @@ test_leak() {
     check "a blocked check isn't one" is "$(field leak)" null
 }
 
+# A kernel with no netfilter (B2, "papikonda"): iptables is there but has
+# no filter table, so the addresses get blackhole routes instead, and only
+# FW Block's own routes are taken out again
+test_no_netfilter() {
+    : > "$FB_ROOT/.ipt_nonf"
+    echo "blackhole 165.244.99.174" > "$FB_ROOT/.routes"
+    run on
+    check "update address routed" grep -qx "blackhole 156.147.69.32" "$FB_ROOT/.routes"
+    check "remote support routed" grep -qx "blackhole 165.244.62.249" "$FB_ROOT/.routes"
+    check "no iptables rules" eval "! grep -q FWBLOCK '$FB_ROOT/.iptables' 2>/dev/null"
+    json
+    check "mode" is "$(field fwMode)" '"route"'
+    check "address blocked by us" is "$(field firewallBy)" '"fw-block"'
+    check "remote support blocked" is "$(field remote.ipsOpen)" '[]'
+    check "fully blocked" is "$(field level)" '"full"'
+    run status
+    check "says how" has "blackhole route"
+    # A route that went away (a restart) is put back
+    grep -v 156.147.69.32 "$FB_ROOT/.routes" > "$FB_ROOT/.routes.n"; mv "$FB_ROOT/.routes.n" "$FB_ROOT/.routes"
+    run check
+    check "put back" grep -qx "blackhole 156.147.69.32" "$FB_ROOT/.routes"
+    run off
+    check "ours gone" eval "! grep -q 156.147.69.32 '$FB_ROOT/.routes'"
+    check "ours gone too" eval "! grep -q 165.244.62.249 '$FB_ROOT/.routes'"
+    check "someone else's kept" grep -qx "blackhole 165.244.99.174" "$FB_ROOT/.routes"
+}
+
+# Some builds don't let softwareUpdateEnable be changed ("No matched
+# extended item"): tried once, then left alone, and not counted against
+# the block
+test_switch_locked() {
+    : > "$FB_ROOT/.sw_locked"
+    run on
+    check "says so" has "doesn't let it be changed"
+    json
+    check "locked" is "$(field checkLocked)" true
+    check "no gap" eval "! printf '%s' \"\$(field gaps)\" | grep -q check"
+    check "still full" is "$(field level)" '"full"'
+    : > "$FB_ROOT/.luna.log"
+    run check
+    check "not tried again" eval "! grep -q softwareUpdateEnable.*false '$FB_ROOT/.luna.log'"
+    run off
+    check "off works" is "$RC" 0
+    check "nothing left to undo" lacks "couldn't be undone"
+    check "no saved switch left" eval "[ ! -e '$(FBD)/switch.orig' ]"
+}
+
+# FW Block 1.3.1 and older blocked ngfts.lge.com, the Content Store's
+# download server: their own lines for it come out, anyone else's stay
+test_ngfts_cleanup() {
+    run on
+    printf '0.0.0.0\tngfts.lge.com # webos-fw-block\n::\tngfts.lge.com # webos-fw-block\n0.0.0.0 ngfts.lge.com\n' >> "$FB_ROOT/etc/hosts"
+    run check
+    check "ours gone" eval "! grep -q 'ngfts.lge.com # webos-fw-block' '$FB_ROOT/etc/hosts'"
+    check "someone else's kept" grep -qx "0.0.0.0 ngfts.lge.com" "$FB_ROOT/etc/hosts"
+    check "the rest kept" grep -q "nsu.lge.com # webos-fw-block" "$FB_ROOT/etc/hosts"
+    check "said" has "Content Store"
+}
+
 for c in fresh on with_hbc_block off off_keeps_switch_that_was_off eth0_owns off_while_eth0_blocks_leaves_switch \
     readonly_hosts check_heals found_update_removed on_removes_found_update hits_counted server_switch_noted \
     luna_down no_iptables redirect_is_not_a_block eth0_leftover_rule others events_json boot boot_when_off boot_eth0 \
@@ -1330,7 +1390,7 @@ for c in fresh on with_hbc_block off off_keeps_switch_that_was_off eth0_owns off
     backups update update_not_uninstall \
     hbc_keeps_check hbc_old_doesnt_keep_check restore_from_backup_respects_hbc eth0_first_original_kept \
     failed_restore_keeps_original uninstall_waits_for_storage uninstall_retries others_lines_untouched backup_records_others restart \
-    glasshouse_hosts glasshouse_uninstall watch_hosts_quick fw_lock hbc_toggle_off leak no_glasshouse_no_header block_test clean_downloads flags_clear pause alerts; do
+    glasshouse_hosts glasshouse_uninstall watch_hosts_quick fw_lock hbc_toggle_off leak no_netfilter switch_locked ngfts_cleanup no_glasshouse_no_header block_test clean_downloads flags_clear pause alerts; do
     t "$c" "test_$c"
 done
 

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for ip (iproute2 or busybox) in the tests: blackhole routes only,
+# kept in $FB_ROOT/.routes as "ip route show" prints them.  Handles what
+# fw-block.sh uses: route show, route replace blackhole IP, route del
+# blackhole IP.
+f="$FB_ROOT/.routes"
+[ "$1" = route ] || exit 1
+case "$2" in
+    show) cat "$f" 2>/dev/null ;;
+    replace) [ "$3" = blackhole ] || exit 2
+        grep -qx "blackhole $4" "$f" 2>/dev/null || echo "blackhole $4" >> "$f" ;;
+    del) [ "$3" = blackhole ] || exit 2
+        grep -qx "blackhole $4" "$f" 2>/dev/null || { echo "RTNETLINK answers: No such process" >&2; exit 2; }
+        grep -vx "blackhole $4" "$f" > "$f.n"; mv "$f.n" "$f" ;;
+    *) exit 2 ;;
+esac

@@ -14,6 +14,8 @@ case "$*" in
     *settingsservice/getSystemSettings*automaticUpdate*)
         printf '{"settings":{"automaticUpdate":"%s"},"returnValue":true}\n' "$(cat "$FB_ROOT/.auto" 2>/dev/null || echo on)" ;;
     *settingsservice/setSystemSettings*softwareUpdateEnable*)
+        # $FB_ROOT/.sw_locked: a build where it can't be changed
+        [ -f "$FB_ROOT/.sw_locked" ] && { echo '{"returnValue":false,"errorCode":-1,"errorText":"No matched extended item"}'; exit 0; }
         printf '%s' "$*" | sed -n 's/.*"softwareUpdateEnable":"\([a-z]*\)".*/\1/p' > "$FB_ROOT/.switch"
         echo '{"returnValue":true}' ;;
     *settingsservice/setSystemSettings*automaticUpdate*)

@@ -30,8 +30,8 @@ One firmware update can take root off your LG TV for good, along with everything
 > |---|---|
 > | The updater's own check | Turns webOS's hidden update check and **Automatic software update** off.  Its one check right after a restart still runs: [block LG on your router](#block-lg-on-your-router-too) for that |
 > | An update webOS already found | Deletes it before it can install |
-> | LG's seven update servers | Sends all of them nowhere, including the three the Homebrew Channel's switch misses |
-> | The address the updater uses with no name | Drops it with a firewall rule |
+> | LG's six update servers | Sends all of them nowhere, including the two the Homebrew Channel's switch misses |
+> | The address the updater uses with no name | Drops it with a firewall rule (a blackhole route on kernels with no iptables) |
 > | LG Remote Support pushing an update | Blocks its servers and addresses |
 > | A phone app (LG ThinQ) pushing an update from the phone | The TV's phone connection stops offering it, while casting and the phone remote keep working |
 > | A download that starts anyway | Cancelled within 30 seconds, with a notice on the TV |
@@ -50,7 +50,7 @@ I, [OhMyBahGosh](https://github.com/ohmybahgosh), build FW Block with AI coding 
 
 The fixes that mattered most came from that real-TV testing, not from the AI: `luna-send` quietly eating the script's input so the status came back blank, the TV's fonts missing a symbol the app drew, LG-USB-2-ETH0's new phone block looking like a gap until the TV's next start, and the status claiming FW Block was adding blocks while it was off.  The research behind the blocks came from running LG's own updater in a sandbox and reading nine firmwares (see [How we checked](#how-we-checked)), building on LG-USB-2-ETH0's `--block-updates` and the findings in Homebrew Channel issue #96 and PR #264.  The [changelog](CHANGELOG.md) has the full story.
 
-- **Tests on every push:** 80 [tests](tests/run.sh) run the script against a fake TV (its own `/etc/hosts`, settings service, firewall, phone gateway and update folders) under busybox `sh` (the TV's shell), dash and bash, along with ShellCheck, a translation check, the release signing checks, a build of the TV app and its screens in a browser.  The CI badge above shows the latest run.
+- **Tests on every push:** 83 [tests](tests/run.sh) run the script against a fake TV (its own `/etc/hosts`, settings service, firewall, phone gateway and update folders) under busybox `sh` (the TV's shell), dash and bash, along with ShellCheck, a translation check, the release signing checks, a build of the TV app and its screens in a browser.  The CI badge above shows the latest run.
 - **Signed releases:** an update only installs if its release is signed with the project's key, which only GitHub Actions uses, from an encrypted secret ([SECURITY.md](SECURITY.md#verifying-a-download)).  The Homebrew Channel checks the download's SHA-256 too.
 - **Hard to break the TV:** no system partition is written, no system service is restarted, a backup is saved before every change, and turning it off or uninstalling undoes everything it added.
 
@@ -114,14 +114,14 @@ The Homebrew Channel's **Block system updates** sends four of LG's servers nowhe
 
 ## What it blocks
 
-<img src="assets/how-it-works.webp" width="100%" alt="Every route to a firmware update, closed: the update checks turned off, a found update deleted, seven update servers sent to 0.0.0.0, the no-name address dropped, so LG's servers are never reached.  Then the side doors: Remote Support blocked, phone apps denied, any download stopped within 30 seconds.  Every 10 minutes and every start, all seven are checked and anything undone is put back.">
+<img src="assets/how-it-works.webp" width="100%" alt="Every route to a firmware update, closed: the update checks turned off, a found update deleted, six update servers sent to 0.0.0.0, the no-name address dropped, so LG's servers are never reached.  Then the side doors: Remote Support blocked, phone apps denied, any download stopped within 30 seconds.  Every 10 minutes and every start, all seven are checked and anything undone is put back.">
 
 The main route, the updater asking LG:
 
 1. **webOS's update checks are turned off.**  Both of them: a hidden setting (`softwareUpdateEnable`, in the `support` category of webOS's settings service) and the visible **Automatic software update** (`automaticUpdate`).  With **Automatic software update** off, a firmware the updater finds isn't downloaded on its own: it shows an upgrade pop-up instead.  The hidden setting matters less than everyone thought.  On our C2 (webOS 25), the updater reads it as a yes-or-no value, but webOS stores it as the text "false", and the updater counts any text as on.  So the updater still makes its check in the first half minute after a real restart (not after standby), and on some TVs that's before the Homebrew Channel starts FW Block.  FW Block sets both anyway, since other webOS versions may read them correctly.  The download can't follow, because the other blocks are up by then.  If that check found a firmware, FW Block warns you in the app and deletes what it found.  To stop that one check too, [block LG on your router](#block-lg-on-your-router-too).
 2. **Updates it already found are deleted** (`Image_Update_Info.xml` and `Package_Update_Info.xml` in `/mnt/lg/cmn_data/swupdate`), so a found update can't install and a waiting prompt goes away.
-3. **All seven update servers go nowhere** in `/etc/hosts`: `snu`, `su`, `su-ssl`, `su-dev`, `snu-dev`, `nsu` and `ngfts.lge.com`.  It only adds the ones nothing else blocks yet, so the Homebrew Channel's lines stay as they are.
-4. **The address with no name is dropped.**  LG can switch the updater to its "network" server, and then it goes straight to `156.147.69.32`, which a hosts file can't touch.  One firewall rule drops it, in a chain of its own (`FWBLOCK`), so it's easy to see and easy to remove.
+3. **All six update servers go nowhere** in `/etc/hosts`: `snu`, `su`, `su-ssl`, `su-dev`, `snu-dev` and `nsu.lge.com`.  It only adds the ones nothing else blocks yet, so the Homebrew Channel's lines stay as they are.  `ngfts.lge.com` is left alone: no updater uses it, and it's the LG Content Store's download server (FW Block 1.3.1 and older blocked it, which broke app installs; 1.4.0 takes its own line out).
+4. **The address with no name is dropped.**  LG can switch the updater to its "network" server, and then it goes straight to `156.147.69.32`, which a hosts file can't touch.  One firewall rule drops it, in a chain of its own (`FWBLOCK`), so it's easy to see and easy to remove.  Some 2022 kernels (the B2's, for one) have no iptables; there FW Block adds a blackhole route (`ip route replace blackhole 156.147.69.32`) instead, which drops it just the same.
 
 The side doors, where the updater gets a download without asking:
 

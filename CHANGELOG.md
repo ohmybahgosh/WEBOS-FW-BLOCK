@@ -2,6 +2,17 @@
 
 All notable changes to WEBOS-FW-BLOCK.  Versions follow [semantic versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-23
+
+### Added
+
+- **Works on TVs whose kernel has no iptables.**  Some 2022 models (the B2 with the "papikonda" kernel, and likely others) have the iptables program but no firewall in the kernel.  There FW Block used to leave the address with no name and Remote Support's two addresses open.  It now adds a blackhole route for each instead, which drops them just the same, and takes out only its own routes when turned off.  Thanks to TurboTime29 for the report and the fix (#2).
+
+### Fixed
+
+- **The LG Content Store works again.**  FW Block no longer blocks `ngfts.lge.com`.  No updater uses it, and it's the Content Store's download server, so blocking it broke app installs.  FW Block takes its own line for it out of `/etc/hosts` and leaves anyone else's alone.  Thanks to crashman79 (#1).
+- **TVs where webOS doesn't let the hidden update setting be changed.**  On some builds, changing `softwareUpdateEnable` fails with "No matched extended item".  FW Block used to report that as a gap and try again every 10 minutes.  It now notes it once, leaves the setting as it is, and doesn't count it against the block, since the updater misreads that setting anyway (#1).
+
 ## [1.3.1] - 2026-12-05
 
 ### Fixed
