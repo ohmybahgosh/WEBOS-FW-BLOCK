@@ -138,6 +138,8 @@ TVS.paused = (function () {
 }());
 var m = /[?&]tv=(\w+)/.exec(window.location.search);
 var tv = TVS[(m && m[1]) || 'blocked'] || TVS.blocked;
+// The release after this one, for the update row
+var NEXT = (function () { var v = (JSON.parse(tv.status).version || '1.0.0').split('.'); return v[0] + '.' + (+v[1] + 1) + '.0'; }());
 window.FB_DEMO = function (args, cb) {
     var a = args.split(' ')[0];
     setTimeout(function () {
@@ -147,7 +149,7 @@ window.FB_DEMO = function (args, cb) {
         else if (a === 'on' || a === 'off') { cb(true, tv[a] || '', ''); }
         else if (a.indexOf('update-check') === 0) {
             // ?upd=1: a newer release waiting
-            if (/[?&]upd=1/.test(window.location.search)) { setTimeout(function () { cb(true, '{"current":"1.2.0","latest":"1.4.0","newer":true,"ipkUrl":"x","sha256":"x","notes":"### Added\\n\\n- **Something new.**  It does a thing.","published":""}', ''); }, 150); }
+            if (/[?&]upd=1/.test(window.location.search)) { setTimeout(function () { cb(true, '{"current":"1.2.0","latest":"' + NEXT + '","newer":true,"ipkUrl":"x","sha256":"x","notes":"### Added\\n\\n- **Something new.**  It does a thing.","published":""}', ''); }, 150); }
             else { cb(true, '{"current":"0.1.1","latest":"0.1.1","newer":false,"ipkUrl":"","sha256":"","notes":"","published":""}', ''); }
         }
         else if (a === 'test') { cb(true, tv.test || TVS.blocked.test, ''); }
